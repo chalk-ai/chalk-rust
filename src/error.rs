@@ -117,19 +117,24 @@ mod tests {
     }
 }
 
-const ENGINE_STARTUP_HINT: &str = "The query engine is temporarily unavailable. It may be scaling back up after a period of inactivity. Retry your query in a few seconds.";
+const ENGINE_STARTUP_HINT: &str = "This query engine is scaling up from zero. Please retry in a moment.";
 
 fn is_query_gateway_error(message: &str) -> bool {
     let prefix =
         String::from_utf8_lossy(&message.as_bytes()[..message.len().min(512)]).to_ascii_lowercase();
-    !prefix.contains(&ENGINE_STARTUP_HINT.to_ascii_lowercase())
-        && (prefix.contains("upstream connect error") || prefix.contains("no healthy upstream"))
+    prefix.contains("upstream connect error") || prefix.contains("no healthy upstream")
 }
 
 impl ChalkClientError {
     pub(crate) fn online_http(status: u16, mut message: String, branch: bool) -> Self {
-        if !branch && status == 503 && is_query_gateway_error(&message) {
-            message = format!("{ENGINE_STARTUP_HINT} {message}");
+        if !branch && status == 503 {
+            if is_query_gateway_error(&message) {
+                message = ENGINE_STARTUP_HINT.into();
+            } else if let Ok(body) = serde_json::from_str::<serde_json::Value>(&message) {
+                if let Some(text) = body["detail"].as_str().or_else(|| body["message"].as_str()) {
+                    message = text.to_owned();
+                }
+            }
         }
         Self::Api { status, message }
     }
@@ -141,7 +146,7 @@ impl ChalkClientError {
         {
             return tonic::Status::with_details_and_metadata(
                 status.code(),
-                format!("{ENGINE_STARTUP_HINT} {}", status.message()),
+                ENGINE_STARTUP_HINT,
                 status.details().to_vec().into(),
                 status.metadata().clone(),
             )
@@ -167,12 +172,20 @@ mod query_error_tests {
             let err = ChalkClientError::online_http(status, message.into(), branch);
             assert_eq!(err.to_string().contains(ENGINE_STARTUP_HINT), expected);
         }
+        let body = r#"{"detail":"Previous wording","message":"Previous wording","trace":null}"#;
+        let ChalkClientError::Api { status, message } =
+            ChalkClientError::online_http(503, body.into(), false)
+        else {
+            panic!()
+        };
+        assert_eq!(status, 503);
+        assert_eq!(message, "Previous wording");
         let status = tonic::Status::unavailable("no healthy upstream");
         let ChalkClientError::Grpc(err) = ChalkClientError::online_grpc(status, false) else {
             panic!()
         };
         assert_eq!(err.code(), tonic::Code::Unavailable);
-        assert!(err.message().contains(ENGINE_STARTUP_HINT));
+        assert_eq!(err.message(), ENGINE_STARTUP_HINT);
         assert!(!is_query_gateway_error(err.message()));
     }
 }
