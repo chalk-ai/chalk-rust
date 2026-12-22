@@ -227,10 +227,11 @@ impl ChalkClient {
         let body_text = resp.text().await?;
 
         if !status.is_success() {
-            return Err(ChalkClientError::Api {
-                status: status.as_u16(),
-                message: body_text,
-            });
+            return Err(ChalkClientError::online_http(
+                status.as_u16(),
+                body_text,
+                body.branch_id.is_some(),
+            ));
         }
 
         let response: OnlineQueryResponse = serde_json::from_str(&body_text)?;
@@ -320,10 +321,11 @@ impl ChalkClient {
         let status = resp.status();
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            return Err(ChalkClientError::Api {
-                status: status.as_u16(),
-                message: body,
-            });
+            return Err(ChalkClientError::online_http(
+                status.as_u16(),
+                body,
+                header.branch_id.is_some(),
+            ));
         }
 
         let response_bytes = resp.bytes().await?;

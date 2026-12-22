@@ -234,7 +234,9 @@ impl ChalkGrpcClient {
         let mut client = self.grpc_client.clone();
         let mut req = tonic::Request::new(request);
         self.inject_metadata(req.metadata_mut()).await?;
-        let response = client.online_query(req).await?;
+        let response = client.online_query(req).await.map_err(|status| {
+            ChalkClientError::online_grpc(status, self.config.branch_id.is_some())
+        })?;
         Ok(response.into_inner())
     }
 
@@ -250,7 +252,9 @@ impl ChalkGrpcClient {
         let mut client = self.grpc_client.clone();
         let mut req = tonic::Request::new(request);
         self.inject_metadata(req.metadata_mut()).await?;
-        let response = client.online_query_bulk(req).await?;
+        let response = client.online_query_bulk(req).await.map_err(|status| {
+            ChalkClientError::online_grpc(status, self.config.branch_id.is_some())
+        })?;
         Ok(response.into_inner())
     }
 
