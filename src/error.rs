@@ -117,7 +117,7 @@ mod tests {
     }
 }
 
-const ENGINE_STARTUP_HINT: &str = "The Chalk engine may be starting up after inactivity. Retry your query with exponential backoff for up to 2 minutes.";
+const ENGINE_STARTUP_HINT: &str = "The query engine is temporarily unavailable. It may be scaling back up after a period of inactivity. Retry your query in a few seconds.";
 
 fn is_query_gateway_error(message: &str) -> bool {
     let prefix =
