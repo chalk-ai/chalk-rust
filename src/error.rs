@@ -116,3 +116,71 @@ mod tests {
         assert!(msg.contains("resolver timed out"));
     }
 }
+
+const ENGINE_STARTUP_HINT: &str =
+    "This query engine is scaling up from zero. Please retry in a moment.";
+
+fn is_query_gateway_error(message: &str) -> bool {
+    let prefix =
+        String::from_utf8_lossy(&message.as_bytes()[..message.len().min(512)]).to_ascii_lowercase();
+    prefix.contains("upstream connect error") || prefix.contains("no healthy upstream")
+}
+
+impl ChalkClientError {
+    pub(crate) fn online_http(status: u16, mut message: String, branch: bool) -> Self {
+        if !branch && status == 503 && is_query_gateway_error(&message) {
+            message = ENGINE_STARTUP_HINT.into();
+        }
+        Self::Api { status, message }
+    }
+
+    pub(crate) fn online_grpc(status: tonic::Status, branch: bool) -> Self {
+        if !branch
+            && status.code() == tonic::Code::Unavailable
+            && is_query_gateway_error(status.message())
+        {
+            return tonic::Status::with_details_and_metadata(
+                status.code(),
+                ENGINE_STARTUP_HINT,
+                status.details().to_vec().into(),
+                status.metadata().clone(),
+            )
+            .into();
+        }
+        status.into()
+    }
+}
+
+#[cfg(test)]
+mod query_error_tests {
+    use super::*;
+
+    #[test]
+    fn startup_hint_is_limited_to_matching_query_errors() {
+        for (status, message, branch, expected) in [
+            (503, "NO HEALTHY UPSTREAM", false, true),
+            (503, "proxy: upstream connect error", false, true),
+            (503, "service unavailable", false, false),
+            (502, "no healthy upstream", false, false),
+            (503, "no healthy upstream", true, false),
+        ] {
+            let err = ChalkClientError::online_http(status, message.into(), branch);
+            assert_eq!(err.to_string().contains(ENGINE_STARTUP_HINT), expected);
+        }
+        let body = r#"{"detail":"suspended","message":"suspended"}"#;
+        let ChalkClientError::Api { status, message } =
+            ChalkClientError::online_http(503, body.into(), false)
+        else {
+            panic!()
+        };
+        assert_eq!(status, 503);
+        assert_eq!(message, body);
+        let status = tonic::Status::unavailable("no healthy upstream");
+        let ChalkClientError::Grpc(err) = ChalkClientError::online_grpc(status, false) else {
+            panic!()
+        };
+        assert_eq!(err.code(), tonic::Code::Unavailable);
+        assert_eq!(err.message(), ENGINE_STARTUP_HINT);
+        assert!(!is_query_gateway_error(err.message()));
+    }
+}
