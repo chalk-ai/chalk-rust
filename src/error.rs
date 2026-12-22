@@ -117,7 +117,8 @@ mod tests {
     }
 }
 
-const ENGINE_STARTUP_HINT: &str = "This query engine is scaling up from zero. Please retry in a moment.";
+const ENGINE_STARTUP_HINT: &str =
+    "This query engine is scaling up from zero. Please retry in a moment.";
 
 fn is_query_gateway_error(message: &str) -> bool {
     let prefix =
@@ -127,14 +128,8 @@ fn is_query_gateway_error(message: &str) -> bool {
 
 impl ChalkClientError {
     pub(crate) fn online_http(status: u16, mut message: String, branch: bool) -> Self {
-        if !branch && status == 503 {
-            if is_query_gateway_error(&message) {
-                message = ENGINE_STARTUP_HINT.into();
-            } else if let Ok(body) = serde_json::from_str::<serde_json::Value>(&message) {
-                if let Some(text) = body["detail"].as_str().or_else(|| body["message"].as_str()) {
-                    message = text.to_owned();
-                }
-            }
+        if !branch && status == 503 && is_query_gateway_error(&message) {
+            message = ENGINE_STARTUP_HINT.into();
         }
         Self::Api { status, message }
     }
@@ -172,14 +167,14 @@ mod query_error_tests {
             let err = ChalkClientError::online_http(status, message.into(), branch);
             assert_eq!(err.to_string().contains(ENGINE_STARTUP_HINT), expected);
         }
-        let body = r#"{"detail":"Previous wording","message":"Previous wording","trace":null}"#;
+        let body = r#"{"detail":"suspended","message":"suspended"}"#;
         let ChalkClientError::Api { status, message } =
             ChalkClientError::online_http(503, body.into(), false)
         else {
             panic!()
         };
         assert_eq!(status, 503);
-        assert_eq!(message, "Previous wording");
+        assert_eq!(message, body);
         let status = tonic::Status::unavailable("no healthy upstream");
         let ChalkClientError::Grpc(err) = ChalkClientError::online_grpc(status, false) else {
             panic!()
